@@ -1,98 +1,78 @@
-#!/bin/bash
+#!/usr/bin/env bash
+# DriftWatch interactive demo. Works on macOS and Linux.
+# Backs up live-state.json and the policies folder, injects a drift scenario,
+# runs detection and (optionally) remediation, then restores everything.
+set -u
 
-# Function to pause
-pause(){
-   read -p "$*"
+pause() { read -r -p "$*"; }
+run() { npx ts-node index.ts "$@"; }
+
+backup_dir=$(mktemp -d)
+cp live-state.json "$backup_dir/live-state.json"
+cp -R policies "$backup_dir/policies"
+restore() {
+  cp "$backup_dir/live-state.json" live-state.json
+  rm -rf policies && cp -R "$backup_dir/policies" policies
+  rm -rf "$backup_dir"
+}
+trap restore EXIT
+
+# Edit live-state.json with Node so the demo does not depend on sed flavors.
+mutate() {
+  node -e "
+    const fs = require('fs');
+    const state = JSON.parse(fs.readFileSync('live-state.json', 'utf8'));
+    ($1)(state);
+    fs.writeFileSync('live-state.json', JSON.stringify(state, null, 2));
+  "
 }
 
-echo "🚀 DriftWatch: The Ultimate Interactive Experience"
-echo "--------------------------------------------------"
-echo "Setting baseline: Clearing DB and backing up states..."
-npx ts-node index.ts --clear > /dev/null
-cp live-state.json live-state.json.bak
-cp policies/infrastructure.yaml policies/infrastructure.yaml.bak 
+# Start every scenario from a compliant baseline.
+run --fix > /dev/null 2>&1
+run --clear > /dev/null
 
-echo "✅ System ready."
-echo ""
-
-echo "SELECT A SCENARIO:"
-echo "1) Unauthorized Change (Adds a 'Rogue' Port)"
-echo "2) Accidental Deletion (Removes a Required Rule)"
-echo "3) GLOBAL DRIFT (Break multiple resources simultaneously)"
-echo "4) Security Enforcement (Inject a Malformed Policy)"
-echo "5) Clean Run (Verify 100% Compliance)"
-read -p "Enter choice [1-5]: " choice
+echo "DriftWatch interactive demo"
+echo "---------------------------"
+echo "1) Unauthorized change  (rogue port opened on web-server)"
+echo "2) Accidental deletion  (required SSH rule removed)"
+echo "3) In-place edit        (HTTPS moved to a different port)"
+echo "4) Bad policy           (malformed YAML rejected by schema validation)"
+echo "5) Clean run            (verify compliance)"
+read -r -p "Choose a scenario [1-5]: " choice
 
 case $choice in
-  1)
-    echo "😈 Injecting 'unauthorized-access' on Port 666..."
-    sed -i '' 's/"active_rules": \[/"active_rules": \[ \{"id": "unauthorized-access", "port": 666, "protocol": "tcp"\},/g' live-state.json
-    DRIFT_TYPE="Single Unauthorized Rule"
-    ;;
-  2)
-    echo "🗑️ Deleting 'allow-http' from the live state..."
-    sed -i '' '/"id": "allow-http"/,+2d' live-state.json
-    DRIFT_TYPE="Policy Violation (Missing Rule)"
-    ;;
-  3)
-    echo "🌪️ TRIGGERING GLOBAL DRIFT..."
-    sed -i '' 's/"active_rules": \[/"active_rules": \[ \{"id": "shadow-it-rule", "port": 999, "protocol": "udp"\},/g' live-state.json
-    sed -i '' 's/"port": 5432/"port": 9999/g' live-state.json
-    DRIFT_TYPE="Multi-Resource Configuration Corruption"
-    ;;
-  4)
-    echo "🚫 Corrupting policy schema (Zod Validation Test)..."
-    sed -i '' 's/port: 80/port: "INVALID_STRING"/g' policies/infrastructure.yaml
-    DRIFT_TYPE="Schema Validation Failure"
-    ;;
-  5)
-    echo "😇 Running compliance check on a clean environment..."
-    DRIFT_TYPE="Baseline Compliance Check"
-    ;;
-  *)
-    echo "❌ Invalid choice."
-    exit 1
-    ;;
+  1) mutate "s => s['web-server'].push({ id: 'rogue-exploit', port: 666, protocol: 'tcp' })"; scenario="Unauthorized rule" ;;
+  2) mutate "s => { s.infrastructure = s.infrastructure.filter(r => r.id !== 'ssh-inbound'); }"; scenario="Missing required rule" ;;
+  3) mutate "s => { s['web-server'].find(r => r.id === 'https-in').port = 8443; }"; scenario="Changed rule" ;;
+  4) printf 'resource_name: "broken"\nrules:\n  - id: "bad"\n    port: "INVALID"\n    protocol: "tcp"\n' > policies/broken.yaml; scenario="Schema validation" ;;
+  5) scenario="Baseline compliance" ;;
+  *) echo "Invalid choice."; exit 1 ;;
 esac
 
-echo ""
-pause "Step 1: Detection. Run the Audit Engine? [Press Enter]"
-npx ts-node index.ts
+echo
+pause "Step 1: detect drift. Press Enter to run the audit..."
+run
+status=$?
 
-echo ""
-if [[ $choice == "4" ]]; then
-    echo "💡 Engine safely rejected the corrupted YAML. This proves your Zod schema works."
-    REMEDIATION_STATUS="Prevented via Schema Enforcement"
-    cp policies/infrastructure.yaml.bak policies/infrastructure.yaml
+if [[ $choice == 4 ]]; then
+  result="Rejected before any comparison ran (exit code $status)"
+elif [[ $status -eq 0 ]]; then
+  result="Compliant, nothing to fix"
 else
-    read -p "Step 2: Remediation. Fix all detected drift automatically? (y/n): " confirm
-    if [[ $confirm == [yY] || $confirm == [yY][eE][sS] ]]; then
-        echo "🛠️ Repairing environment..."
-        npx ts-node index.ts --fix
-        REMEDIATION_STATUS="Success (Auto-Remediated)"
-    else
-        echo "⚠️ Remediation skipped. Environment left in drifted state."
-        REMEDIATION_STATUS="Pending (Manual Intervention Required)"
-    fi
+  read -r -p "Step 2: remediate all drift now? (y/n): " confirm
+  if [[ $confirm =~ ^[yY] ]]; then
+    run --fix
+    result="Remediated"
+  else
+    result="Reported only, left for manual review"
+  fi
 fi
 
-echo ""
-pause "Step 3: Compliance Trail. View the Database logs? [Press Enter]"
-npx ts-node index.ts --history
+echo
+pause "Step 3: view the audit trail. Press Enter..."
+run --history
 
-# Final Cleanup and Reset
-cp live-state.json.bak live-state.json
-cp policies/infrastructure.yaml.bak policies/infrastructure.yaml 2>/dev/null
-rm live-state.json.bak
-rm policies/infrastructure.yaml.bak 2>/dev/null
-
-echo ""
-echo "--------------------------------------------------"
-echo "            DEMO SESSION SUMMARY                 "
-echo "--------------------------------------------------"
-echo "Scenario Run:    $DRIFT_TYPE"
-echo "Resolution:      $REMEDIATION_STATUS"
-echo "Timestamp:       $(date)"
-echo "Security Grade:  A+ (Drift Detected & Handled)"
-echo "--------------------------------------------------"
-echo "🔥 Experience Complete. The environment has been fully reset."
+echo
+echo "Scenario: $scenario"
+echo "Result:   $result"
+echo "Your original live-state.json and policies have been restored."

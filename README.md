@@ -1,97 +1,113 @@
 # DriftWatch
 
-DriftWatch is a configuration auditing tool designed to detect and automatically remediate discrepancies between defined infrastructure policies and live environment states. It provides a programmatic way to enforce infrastructure standards and maintain visibility into configuration drift.
+![tests](https://github.com/kay-freeman/Drift-Watch/actions/workflows/tests.yml/badge.svg)
+
+DriftWatch is a configuration-auditing tool that detects and remediates differences between defined infrastructure policies and the live state of an environment. It gives teams a repeatable way to enforce standards and keep a record of every change that drifted from policy.
 
 ## Problem Statement
-In production environments, manual changes frequently referred to as hotfixes are often applied directly to resources without being reflected in the version controlled configuration. This leads to configuration drift, making infrastructure difficult to replicate, audit, and secure.
 
-## Interactive Demo
-Experience the full lifecycle of drift detection and remediation without manual configuration. The interactive demo simulates real world Chaos Engineering scenarios, including unauthorized changes and policy violations.
+In production environments, manual changes (often called hotfixes) are applied directly to resources without being reflected in version-controlled configuration. That causes configuration drift: infrastructure becomes hard to reproduce, audit, and secure.
 
-To launch the guided experience:
+## How It Works
 
-    npm run demo
+```
+policies/*.yaml ──► schema validation (Zod) ──┐
+                                              ├──► drift detection ──► report / --fix / Slack / SQLite history
+live-state.json ──► schema validation (Zod) ──┘
+```
 
-## Current Functionality
-* Policy as Code: Infrastructure requirements are defined using standardized YAML syntax.
-* Multi Resource Support: Automatically crawls the policies directory to audit multiple resources simultaneously.
-* Schema Enforcement: Utilizes Zod for strict type validation of ports and protocols.
-* Drift Detection: Real time comparison between Desired vs. Live state.
-* Formatted Reporting: Terminal based dashboard using tables for high visibility.
-* CLI Arguments: Support for --fix flag to toggle between Dry Run and Remediation.
-* Historical Logging: Persistent SQLite database storage for long term compliance tracking.
-* Audit History: Dedicated --history flag to view past audit performance and trends.
-* CSV Export: Automated reporting via --export flag to generate timestamped CSV audit logs.
-* Live Web Dashboard: GitHub Pages integration showing real-time system health.
-* Unit Testing: Automated logic verification via Jest for engineering reliability.
+DriftWatch compares each resource's rules by rule ID and flags three kinds of drift:
 
-## Technical Stack
-* Language: TypeScript
-* Database: SQLite3
-* Validation Framework: Zod
-* Configuration Format: YAML (Policy) / JSON (Live State)
-* Runtime: Node.js
-* License: MIT
+| Drift | Meaning |
+|---|---|
+| `MISSING` | Required by policy but absent from the live environment |
+| `EXTRA` | Present in the live environment but not allowed by policy |
+| `CHANGED` | Same rule ID, but the port or protocol was edited in place |
+
+Every audit is written to a local SQLite database, so you keep a compliance trail you can review or export.
+
+## Features
+
+* **Policy as code:** requirements are defined in YAML, one file per resource.
+* **Schema enforcement:** Zod validates policies *and* live state, and rejects bad ports, unknown protocols, duplicate rule IDs, and duplicate resources with readable error messages.
+* **Three-way drift detection:** missing, unauthorized, and modified rules.
+* **Dry run by default:** `--fix` must be passed explicitly before anything is changed.
+* **Audit history:** SQLite log of every finding, with `--history`, `--export` (CSV), and `--clear`.
+* **Slack alerts:** `--notify` posts a summary when drift is found (opt-in, needs `SLACK_WEBHOOK_URL`).
+* **Automation-friendly:** `--json` output and exit codes (`0` compliant, `1` drift found, `2` invalid input) so it can gate a CI job or run on a schedule.
+* **Tested:** Jest unit tests cover detection, remediation, validation, and alert formatting, and run in GitHub Actions on every push.
 
 ## Getting Started
 
-### 1. Installation
-Install the necessary dependencies to handle YAML parsing, database operations, and TypeScript execution:
-
     npm install
 
-### 2. Manual Usage
+### Usage
 
-Manual Audit (Dry Run):
+| Command | What it does |
+|---|---|
+| `npm start` | Dry-run audit: report drift, change nothing |
+| `npm start -- --fix` | Remediate the live state to match policy |
+| `npm start -- --json` | Print the audit as JSON |
+| `npm start -- --notify` | Send a Slack alert if drift is found |
+| `npm run history` | Show the latest 20 audit-log entries |
+| `npm run export` | Export the full audit history to CSV |
+| `npm start -- --clear` | Delete the audit history |
+| `npm test` | Run the unit tests |
+| `npm run demo` | Interactive walkthrough of drift scenarios |
+| `./watch.sh` | Audit every 5 minutes and alert Slack on drift |
 
-    npm start
+### Interactive Demo
 
-Manual Fix (Remediation):
+`npm run demo` walks through five scenarios (unauthorized port, deleted rule, in-place edit, malformed policy, clean run). It backs up `live-state.json` and `policies/` first and restores them when it finishes.
 
-    npm start -- --fix
+### Configuration
 
-View Audit History (Database Logs):
+| Variable | Default | Purpose |
+|---|---|---|
+| `SLACK_WEBHOOK_URL` | (unset) | Incoming-webhook URL used by `--notify` |
+| `DRIFTWATCH_POLICY_DIR` | `./policies` | Folder of policy YAML files |
+| `DRIFTWATCH_LIVE_STATE` | `./live-state.json` | Live-state snapshot to audit |
 
-    npm run history
+Put these in a `.env` file (already git-ignored).
 
-Export Audit History (CSV):
+### Example policy
 
-    npm run export
+```yaml
+resource_name: "web-server"
+rules:
+  - id: "http-in"
+    port: 80
+    protocol: "tcp"
+  - id: "https-in"
+    port: 443
+    protocol: "tcp"
+```
 
-Run Automated Unit Tests:
+The sample `live-state.json` intentionally contains drift (an unauthorized port 666 rule and a missing ICMP rule), so `npm start` has something to find.
 
-    npm test
+## Project Structure
 
-## Project Roadmap
+```
+index.ts               CLI: argument handling and reporting
+src/drift.ts           Pure detection and remediation logic (no I/O)
+src/policy.ts          YAML/JSON loading and Zod validation
+src/history.ts         SQLite audit log and CSV export
+src/notifications.ts   Slack payload builder and sender
+tests/                 Jest unit tests
+```
 
-### Core Engine (Completed)
-* 🔵 Phase 1: Policy Validation: Ensure YAML configurations are schema compliant.
-* 🔵 Phase 2: State Simulation: Created mock data for live environment testing.
-* 🔵 Phase 3: Drift Detection: Logic implemented to flag discrepancies.
-* 🔵 Phase 4: Auto Remediation: Support for automated fixes with CLI flag control.
-* 🔵 Phase 5: Audit Logging: Persistent tracking of all system actions for compliance.
-* 🔵 Phase 6: Visual Reporting: Terminal dashboard with tabular data display.
+## Technical Stack
 
-### Advanced Logic (Completed)
-* 🔵 Phase 7: Multi Policy Support: Refactored engine to process entire directories.
-* 🔵 Phase 8: Milestone: Commit stable multi resource engine to version control.
-* 🔵 Phase 9: Bidirectional Detection: Logic added to find both extra and missing rules.
-* 🔵 Phase 10: Automation Script: Created shell wrapper for continuous interval auditing.
-* 🔵 Phase 11: Summary Reporting: Added global footer with total issue counts.
+TypeScript · Node.js · Zod · SQLite · YAML · Jest · GitHub Actions
 
-### Data & Persistence (Completed)
-* 🔵 Phase 12: Persistence Layer: Migrated logs to a structured SQLite database.
-* 🔵 Phase 13: History CLI: Implemented --history flag for trend analysis.
-* 🔵 Phase 14: Database Maintenance: Add a --clear flag to prune old audit logs.
-* 🔵 Phase 15: Export Functionality: Support for exporting audit history to CSV via --export.
+## Roadmap
 
-### Engineering Excellence (Ongoing)
-* 🔵 Phase 16: Unit Testing: Implement Jest tests and automated logic verification.
-* 🔵 Phase 17: Notification System: Integration with Slack webhooks for real time drift alerts.
-* ⚪ Phase 18: Security Hardening: Implement CIDR range validation and port range checking.
-* ⚪ Phase 19: API Integration: Move from JSON simulation to a real cloud provider API.
-* ⚪ Phase 20: CI/CD Integration: Add a GitHub Action to run audits on every pull request.
+**Done:** policy validation, multi-resource auditing, missing/extra/changed detection, remediation, SQLite history, CSV export, Slack alerts, JSON output and exit codes, unit tests, CI.
+
+**Next:**
+* CIDR / source-range validation for firewall rules
+* Read live state from a real cloud provider API instead of a JSON snapshot
+* GitHub Action that runs an audit against policy changes in pull requests
 
 ---
-Author: Kay Freeman
-License: MIT
+Author: Kay Freeman · License: MIT

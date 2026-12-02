@@ -12,7 +12,7 @@ do
   echo "Audit started at: $(date)"
   
   # Run the audit engine
-  npx ts-node index.ts
+  npx ts-node index.ts --notify
   
   echo "Audit complete. Sleeping for $INTERVAL seconds..."
   sleep $INTERVAL

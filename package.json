@@ -6,10 +6,10 @@
   "type": "module",
   "scripts": {
     "start": "ts-node index.ts",
-    "demo": "chmod +x demo.sh && ./demo.sh",
+    "demo": "bash demo.sh",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
-    "history": "npx ts-node index.ts --history",
-    "export": "npx ts-node index.ts --export"
+    "history": "ts-node index.ts --history",
+    "export": "ts-node index.ts --export"
   },
   "keywords": [
     "infrastructure",

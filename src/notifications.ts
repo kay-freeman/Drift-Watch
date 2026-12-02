@@ -1,38 +1,34 @@
 import axios from 'axios';
-import * as dotenv from 'dotenv';
+import { describeDrift, type Drift } from './drift.js';
 
-dotenv.config();
+export interface SlackPayload {
+  text: string;
+  blocks: Array<Record<string, unknown>>;
+}
 
-export async function notifySlack(drifts: any[]) {
-    const url = process.env.SLACK_WEBHOOK_URL;
-    if (!url) return;
+/** Slack section text is limited to 3,000 characters; list at most this many items. */
+const MAX_LISTED = 20;
 
-    const driftList = drifts.map(d => `• *${d.resource}*: ${d.issue}`).join('\n');
+export function buildSlackPayload(drifts: Drift[]): SlackPayload {
+  const resources = new Set(drifts.map((drift) => drift.resource)).size;
+  const listed = drifts.slice(0, MAX_LISTED).map((drift) => `• *${drift.resource}*: ${describeDrift(drift)}`);
 
-    const payload = {
-        text: `🚨 *DriftWatch: Infrastructure Alert*`,
-        attachments: [{
-            color: "#f85149",
-            blocks: [
-                {
-                    type: "section",
-                    text: {
-                        type: "mrkdwn",
-                        text: `*Drift Detected:* ${drifts.length} items out of sync.\n\n${driftList}`
-                    }
-                },
-                {
-                    type: "context",
-                    elements: [{ type: "mrkdwn", text: "Verified by *DriftWatch Engine* | Lead: Kay Freeman" }]
-                }
-            ]
-        }]
-    };
+  if (drifts.length > MAX_LISTED) {
+    listed.push(`…and ${drifts.length - MAX_LISTED} more`);
+  }
 
-    try {
-        await axios.post(url, payload);
-        console.log("📡 Slack alert dispatched to #all-drift-watch");
-    } catch (err) {
-        console.error("Failed to dispatch Slack alert");
-    }
+  const summary = `DriftWatch found ${drifts.length} drift issue(s) across ${resources} resource(s).`;
+
+  return {
+    text: summary,
+    blocks: [
+      { type: 'header', text: { type: 'plain_text', text: 'DriftWatch: configuration drift detected' } },
+      { type: 'section', text: { type: 'mrkdwn', text: `${summary}\n\n${listed.join('\n')}` } },
+      { type: 'context', elements: [{ type: 'mrkdwn', text: 'Run `npm start -- --fix` to remediate.' }] },
+    ],
+  };
+}
+
+export async function sendSlackAlert(webhookUrl: string, drifts: Drift[]): Promise<void> {
+  await axios.post(webhookUrl, buildSlackPayload(drifts), { timeout: 10_000 });
 }
